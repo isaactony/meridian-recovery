@@ -30,7 +30,7 @@ print(pd.DataFrame(damaged.rows(clues["product_versions"])).to_string(index=Fals
 # A notebook may create a restore point, but its sign-in is refused when it asks for the restore itself.
 damaged.reconnect()
 after_restore = compare(damaged, control)
-print(damaged.rows("SELECT COUNT(*) AS runs_in_the_log, MAX(folder) AS last_folder FROM meta.etl_run_log"))
+print(damaged.rows("SELECT COUNT(*) AS runs_in_the_log FROM meta.etl_run_log"))
 timed("load four days again", load_again, damaged)
 way_1 = compare(damaged, control)
 # %%
@@ -62,6 +62,9 @@ way_3 = compare(repaired, control)
 star_code = requests.get(f"https://raw.githubusercontent.com/{REPO}/{REF}/lakehouse/star.py", timeout=60)
 star_code.raise_for_status()
 exec(star_code.text)
+spark.conf.set("spark.sql.shuffle.partitions", "8")       # small tables, 200 pieces per shuffle only cost time
+for schema in ("recovered", "correct"):
+    spark.sql(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
 files = f"abfss://{ws}@onelake.dfs.fabric.microsoft.com/{lh}/Files"
 star, right = Star(spark, files, "recovered"), Star(spark, files, "correct")
 def day_of(folder):
@@ -73,8 +76,10 @@ def rows_off(mine, correct):
     for table in TABLES:
         a, b = mine.table(table), correct.table(table)
         print(f"  {table:<18}{a.count():>8,} rows  {b.exceptAll(a).count():>6,} missing  {a.exceptAll(b).count():>6,} extra")
-timed("correct star", play, right, HISTORY + [CORRECTED] + AFTER)
-timed("history", play, star, HISTORY)
+with ThreadPoolExecutor(2) as pool:
+    correct = pool.submit(play, right, HISTORY + [CORRECTED] + AFTER)
+    timed("history", play, star, HISTORY)
+    correct.result()
 versions = star.versions()
 timed("bad day and three more days", play, star, [BAD] + AFTER)
 print("versions before the bad load", versions, "and now", star.versions())
