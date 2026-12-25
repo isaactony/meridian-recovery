@@ -203,7 +203,8 @@ def clone_back(w, before, tables):
     sql = script("clone_back")
     w.run("IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'before_incident') EXEC ('CREATE SCHEMA before_incident')")
     for table in tables:
-        w.run(sql["clone"].format(table=table, before=before))
+        if w.value(f"SELECT OBJECT_ID('before_incident.{table}') AS id") is None:
+            w.run(sql["clone"].format(table=table, before=before))
     for table in tables:
         w.run("BEGIN TRANSACTION;\n" + sql["swap"].format(table=table) + "\nCOMMIT TRANSACTION;")
     w.run(sql["forget_loads"].format(bad_day=BAD_DAY))
