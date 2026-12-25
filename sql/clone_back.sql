@@ -2,8 +2,8 @@
 -- {before} is a moment just before the bad load, in UTC. {tables} is filled in by Python, one block per table.
 
 -- name: clone
--- The table as it was, next to the damaged one. No data is copied.
-DROP TABLE IF EXISTS before_incident.{table};
+-- The table as it was, next to the damaged one. No data is copied. Python skips this when the clone is already
+-- there, because a table that has been swapped starts a new history and can't be cloned from before the swap.
 CREATE TABLE before_incident.{table} AS CLONE OF dw.{table} AT '{before}';
 
 -- name: swap

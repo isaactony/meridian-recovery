@@ -1,0 +1,38 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: reference and SQL files, tests: "published or more_than or statement or placeholders"}
+          - {name: restore every table, tests: "every_table"}
+          - {name: restore only two tables, tests: "counts_sales_twice"}
+    name: ${{ matrix.name }}
+    env:
+      MERIDIAN_BASE: ${{ github.workspace }}/base
+      SPARK_LOCAL_IP: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: isaactony/meridian-warehouse-tsql
+          ref: 36d7c5cc3434a6bec04a1b486320a791e24b6cf2
+          path: base
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q tests -k "${{ matrix.tests }}"

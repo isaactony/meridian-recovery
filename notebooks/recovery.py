@@ -179,20 +179,7 @@ def timed(label, action, *args):
     return result
 
 
-# ------------------------------------------------------------------ way 1: restore the whole warehouse
-def restore_in_place(w, point):
-    response = client.post(f"{w.url}/restorePoints/{point}/restore")
-    base["_wait"](client, response)
-    for _ in range(40):                      # the endpoint needs a moment before it accepts logins again
-        try:
-            w.reconnect()
-            return w.value("SELECT COUNT(*) AS n FROM dw.fact_sales")
-        except Exception as error:
-            last = error
-            time.sleep(3)
-    raise last
-
-
+# ------------------------------------------------------------------ way 1: restore the whole warehouse (in the portal)
 def load_again(w):
     for folder in [CORRECTED] + AFTER:
         w.load(folder)
@@ -203,7 +190,8 @@ def clone_back(w, before, tables):
     sql = script("clone_back")
     w.run("IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'before_incident') EXEC ('CREATE SCHEMA before_incident')")
     for table in tables:
-        w.run(sql["clone"].format(table=table, before=before))
+        if w.value(f"SELECT OBJECT_ID('before_incident.{table}') AS id") is None:
+            w.run(sql["clone"].format(table=table, before=before))
     for table in tables:
         w.run("BEGIN TRANSACTION;\n" + sql["swap"].format(table=table) + "\nCOMMIT TRANSACTION;")
     w.run(sql["forget_loads"].format(bad_day=BAD_DAY))
