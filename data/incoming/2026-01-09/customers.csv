@@ -1,0 +1,5 @@
+customer_id,first_name,last_name,email,phone,city,region,segment,signup_date,marketing_opt_in
+C02310,Olivia,Williams,olivia.williams7@example.com,,Manchester,North,Consumer,2023-08-30,N
+C06025,Amani,Smith,c06025@example.com,07415 452637,Norwich,East,Consumer,2026-01-09,
+C06026,Tom,Smith,c06026@example.com,07516 844906,Cambridge,East,Consumer,2026-01-09,N
+C06027,Wanjiru,Otieno,c06027@example.com,07344 105407,Exeter,West,Consumer,2026-01-09,Y
