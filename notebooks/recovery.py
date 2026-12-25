@@ -179,20 +179,7 @@ def timed(label, action, *args):
     return result
 
 
-# ------------------------------------------------------------------ way 1: restore the whole warehouse
-def restore_in_place(w, point):
-    response = client.post(f"{w.url}/restorePoints/{point}/restore")
-    base["_wait"](client, response)
-    for _ in range(40):                      # the endpoint needs a moment before it accepts logins again
-        try:
-            w.reconnect()
-            return w.value("SELECT COUNT(*) AS n FROM dw.fact_sales")
-        except Exception as error:
-            last = error
-            time.sleep(3)
-    raise last
-
-
+# ------------------------------------------------------------------ way 1: restore the whole warehouse (in the portal)
 def load_again(w):
     for folder in [CORRECTED] + AFTER:
         w.load(folder)

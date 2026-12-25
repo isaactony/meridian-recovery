@@ -26,7 +26,9 @@ print(pd.DataFrame(damaged.rows(clues["margin_by_day"])).to_string(index=False),
 print(pd.DataFrame(damaged.rows(clues["product_versions"])).to_string(index=False))
 # %%
 # Way 1: restore the whole warehouse, then load the later days again
-timed("restore in place", restore_in_place, damaged, state[RESTORE]["restore_point"])
+# Restore it in the portal first: wh_restore > Settings > Restore points > after 4 January > Restore.
+# A notebook may create a restore point, but its sign-in is refused when it asks for the restore itself.
+damaged.reconnect()
 after_restore = compare(damaged, control)
 print(damaged.rows("SELECT COUNT(*) AS runs_in_the_log, MAX(folder) AS last_folder FROM meta.etl_run_log"))
 timed("load four days again", load_again, damaged)
@@ -38,7 +40,14 @@ timed("load four days again", load_again, cloned)
 two_tables = compare(cloned, control)
 print(cloned.rows("SELECT customer_id, city, valid_from, valid_to FROM dw.dim_customer WHERE customer_id = 'C00042' ORDER BY valid_from, valid_to"))
 # %%
-# Way 2: bring back every table the load writes. The damaged state is in before_incident, so the clones can be reused.
+# A swapped table starts a new history, so it can no longer be cloned from before the swap
+try:
+    cloned.run(f"CREATE TABLE before_incident.second_try AS CLONE OF dw.dim_product AT '{state[CLONE]['before']}'")
+    print("the clone worked")
+except Exception as error:
+    print(error)
+# %%
+# Way 2: bring back every table the load writes. The first two clones are still in before_incident and are used again.
 timed("clone six tables back", clone_back, cloned, state[CLONE]["before"], LOADED_TABLES)
 timed("load four days again", load_again, cloned)
 way_2 = compare(cloned, control)
@@ -47,3 +56,55 @@ way_2 = compare(cloned, control)
 counts = timed("repair", repair, repaired, state[REPAIR]["before"])
 print(counts)
 way_3 = compare(repaired, control)
+
+# %%
+# Way 4: the same star in the lakehouse. Write the version numbers down, restore every table, load again.
+star_code = requests.get(f"https://raw.githubusercontent.com/{REPO}/{REF}/lakehouse/star.py", timeout=60)
+star_code.raise_for_status()
+exec(star_code.text)
+files = f"abfss://{ws}@onelake.dfs.fabric.microsoft.com/{lh}/Files"
+star, right = Star(spark, files, "recovered"), Star(spark, files, "correct")
+def day_of(folder):
+    return ALWAYS if folder == "raw" else folder[-10:]
+def play(target, folders):
+    for folder in folders:
+        target.load_day(folder, day_of(folder), any(f.name.startswith("products") for f in notebookutils.fs.ls(f"{files}/{folder}")))
+def rows_off(mine, correct):
+    for table in TABLES:
+        a, b = mine.table(table), correct.table(table)
+        print(f"  {table:<18}{a.count():>8,} rows  {b.exceptAll(a).count():>6,} missing  {a.exceptAll(b).count():>6,} extra")
+timed("correct star", play, right, HISTORY + [CORRECTED] + AFTER)
+timed("history", play, star, HISTORY)
+versions = star.versions()
+timed("bad day and three more days", play, star, [BAD] + AFTER)
+print("versions before the bad load", versions, "and now", star.versions())
+rows_off(star, right)
+# %%
+timed("restore three tables", star.restore, versions)
+timed("load four days again", play, star, [CORRECTED] + AFTER)
+rows_off(star, right)
+display(spark.sql("DESCRIBE HISTORY recovered.fact_sales").select("version", "timestamp", "operation", "operationParameters"))
+# %%
+# What VACUUM takes away. A copy of one table, cleaned with no retention at all, which nobody should do to a real table.
+spark.sql("DROP TABLE IF EXISTS recovered.vacuumed")
+star.table("dim_product").write.format("delta").saveAsTable("recovered.vacuumed")
+spark.sql("UPDATE recovered.vacuumed SET unit_cost = unit_cost * 1.2")
+spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", "false")
+spark.sql("VACUUM recovered.vacuumed RETAIN 0 HOURS")
+spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", "true")
+print(spark.sql("DESCRIBE HISTORY recovered.vacuumed").select("version", "operation").toPandas().to_string(index=False))
+try:
+    spark.sql("RESTORE TABLE recovered.vacuumed TO VERSION AS OF 0")
+    print("the restore worked")
+except Exception as error:
+    print(str(error)[:600])
+# %%
+# The next normal day, in all four warehouses and in the lakehouse
+NEXT = "incoming/2026-01-09"
+with ThreadPoolExecutor(4) as pool:
+    list(pool.map(lambda w: w.load(NEXT), (control, damaged, cloned, repaired)))
+for w in (damaged, cloned, repaired):
+    compare(w, control)
+play(star, [NEXT]), play(right, [NEXT])
+rows_off(star, right)
+print(control.rows("SELECT COUNT(*) AS lines, COUNT(DISTINCT order_id) AS orders, SUM(net_sales) AS net_sales, SUM(gross_profit) AS profit FROM dw.fact_sales"))
